@@ -1,0 +1,167 @@
+"""Background workers: the UI thread never runs the model itself.
+
+Pattern: a QObject worker is moved into a QThread. Its `run` slot does the
+blocking work and reports back with signals, which Qt delivers on the UI
+thread. Long generations stream chunks, so the Stop button can cancel
+between tokens via a threading.Event.
+"""
+from __future__ import annotations
+
+from threading import Event
+
+from PySide6.QtCore import QObject, QThread, Signal, Slot
+
+from interviewer import Interviewer, clean_question
+from llm import LLM, LLMError
+from scorer import Scorer, ScoringError
+
+
+class ModelLoader(QObject):
+    """Loads the GGUF file once; this is the slowest step at startup."""
+
+    loaded = Signal(object)  # the LLM instance
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, settings: dict) -> None:
+        super().__init__()
+        self.settings = settings
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            llm = LLM(
+                self.settings["model_path"],
+                n_ctx=int(self.settings["n_ctx"]),
+                n_threads=int(self.settings["n_threads"]),
+                temperature=float(self.settings["temperature"]),
+            )
+        except LLMError as exc:
+            self.failed.emit(str(exc))
+        else:
+            self.loaded.emit(llm)
+        finally:
+            self.finished.emit()
+
+
+class QuestionStreamer(QObject):
+    """Generates the next question and streams it token by token."""
+
+    chunk = Signal(str)
+    question_ready = Signal(str)
+    cancelled = Signal()
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(
+        self,
+        llm: LLM,
+        interviewer: Interviewer,
+        source: str,
+        *,
+        weak_topics: list[str] | None = None,
+        previous: tuple[str, str] | None = None,
+    ) -> None:
+        super().__init__()
+        self.llm = llm
+        self.interviewer = interviewer
+        self.source = source  # "first" | "next" | "follow_up"
+        self.weak_topics = weak_topics
+        self.previous = previous
+        self._stop = Event()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            if self.source == "first":
+                system, prompt = self.interviewer.first_question_prompt(self.weak_topics)
+            elif self.source == "follow_up" and self.previous is not None:
+                system, prompt = self.interviewer.follow_up_prompt(*self.previous)
+            else:
+                system, prompt = self.interviewer.next_question_prompt()
+
+            parts: list[str] = []
+            for piece in self.llm.stream(
+                prompt, system=system, max_tokens=200, stop_event=self._stop
+            ):
+                parts.append(piece)
+                self.chunk.emit(piece)
+            if self._stop.is_set():
+                self.cancelled.emit()
+            else:
+                self.question_ready.emit(clean_question("".join(parts)))
+        except LLMError as exc:
+            if self._stop.is_set():
+                self.cancelled.emit()
+            else:
+                self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+
+class AnswerScorer(QObject):
+    """Grades one answer; cancellation is checked between streamed tokens."""
+
+    graded = Signal(dict)
+    cancelled = Signal()
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(
+        self,
+        scorer: Scorer,
+        *,
+        role: str,
+        difficulty: str,
+        question: str,
+        answer: str,
+    ) -> None:
+        super().__init__()
+        self.scorer = scorer
+        self.role = role
+        self.difficulty = difficulty
+        self.question = question
+        self.answer = answer
+        self._stop = Event()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            result = self.scorer.score(
+                role=self.role,
+                difficulty=self.difficulty,
+                question=self.question,
+                answer=self.answer,
+                stop_event=self._stop,
+            )
+        except (ScoringError, LLMError) as exc:
+            if self._stop.is_set():
+                self.cancelled.emit()
+            else:
+                self.failed.emit(str(exc))
+        else:
+            self.graded.emit(result)
+        finally:
+            self.finished.emit()
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+
+def start_worker(worker: QObject) -> QThread:
+    """Run worker.run in a fresh QThread and return the thread.
+
+    The caller must keep a reference to both the thread and the worker
+    until the thread finishes (MainWindow does this).
+    """
+    thread = QThread()
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(thread.quit)
+    worker.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+    thread.start()
+    return thread
