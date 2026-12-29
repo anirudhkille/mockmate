@@ -1,7 +1,10 @@
 """Small reusable widgets shared by the MockMate screens."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt
+import time
+from typing import Callable
+
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,6 +17,39 @@ from PySide6.QtWidgets import (
 )
 
 from . import styles
+
+
+class BusyTicker(QObject):
+    """Shows a busy message with the seconds it has been running.
+
+    Re-sending a new message keeps the original start time, so progress
+    steps within one job don't reset the clock.
+    """
+
+    def __init__(self, render: Callable[[str], None], parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._render = render
+        self._message = ""
+        self._started = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self._tick)
+
+    def set_message(self, message: str) -> None:
+        if not self._timer.isActive():
+            self._started = time.monotonic()
+        self._message = message
+        self._timer.start()
+        self._tick()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self._message = ""
+
+    def _tick(self) -> None:
+        elapsed = int(time.monotonic() - self._started)
+        suffix = f" · {elapsed}s" if elapsed >= 1 else ""
+        self._render(f"{self._message}{suffix}")
 
 
 class ComboBox(QComboBox):

@@ -53,6 +53,22 @@ class LLM:
         except Exception as exc:  # llama.cpp can raise many different types
             raise LLMError(f"Could not load the model at {path}: {exc}") from exc
 
+    def count_tokens(self, text: str) -> int:
+        """Count prompt tokens with llama.cpp, with a conservative fallback."""
+        if not text:
+            return 0
+        try:
+            tokens = self._llama.tokenize(text, add_bos=False, special=False)
+            return len(tokens)
+        except Exception:
+            try:
+                tokens = self._llama.tokenize(
+                    text.encode("utf-8"), add_bos=False, special=False
+                )
+                return len(tokens)
+            except Exception:
+                return max(1, (len(text) + 2) // 3)
+
     def generate(
         self,
         prompt: str,

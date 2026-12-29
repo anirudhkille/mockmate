@@ -19,6 +19,7 @@ Rules:
 
 FIRST_QUESTION = """This is the start of a mock interview.
 {weak_topics_block}
+{context_block}
 Ask your first question: a good opener for this role and difficulty.
 """
 
@@ -26,9 +27,18 @@ WEAK_TOPICS_BLOCK = """The candidate has struggled with these topics in past ses
 If one fits naturally, open with a question about the weakest of them.
 """
 
+CONTEXT_BLOCK = """Relevant background for this candidate (retrieved from their resume and the job description):
+{context}
+
+Use this background naturally: ask about the candidate's real projects, skills,
+experience and gaps against the job's requirements. Do not recite the background
+and do not invent facts that are not in it.
+"""
+
 NEXT_QUESTION = """Here is the interview so far:
 {history}
 {weak_topics_block}
+{context_block}
 Ask the next question. It must be a NEW question (never repeat an earlier one)
 and should build on the interview naturally. One question only.
 """
@@ -40,7 +50,7 @@ The candidate answered:
 \"\"\"
 {answer}
 \"\"\"
-
+{context_block}
 Ask ONE short follow-up question that pushes for specifics, an example, or a
 trade-off the candidate missed. Do not repeat the original question.
 Output only the question.
@@ -83,3 +93,35 @@ SCORER_RETRY = """Your previous reply was not valid JSON. Here it is:
 {raw}
 
 Return the corrected JSON object only, with exactly the keys described above."""
+
+RESUME_EXTRACTION_SYSTEM = """You extract structured facts from resumes.
+You always reply with a single JSON object and nothing else."""
+
+RESUME_EXTRACTION = """Resume text:
+\"\"\"
+{resume}
+\"\"\"
+
+Extract the candidate's facts. Return ONLY valid JSON with exactly this shape:
+{{
+  "skills": ["...", "..."],
+  "projects": ["...", "..."],
+  "companies": ["...", "..."],
+  "years_experience": 3
+}}
+
+Rules:
+- "skills": technical and professional skills mentioned in the resume (short names).
+- "projects": each project as one short line, preferably "Name: what it did".
+- "companies": employer or organization names only.
+- "years_experience": total years of professional experience as a number; estimate from dates when possible, or 0 if unknown.
+- Use empty lists when the resume has no such information. Never invent facts.
+- No markdown, no code fences, no extra keys.
+"""
+
+RESUME_RETRY = """Your previous reply was not valid JSON for the required shape.
+Here it is:
+{raw}
+
+Return the corrected JSON object only. Arrays must contain strings and
+years_experience must be a number."""

@@ -1,18 +1,23 @@
 """Interview screen: one question, a multi-line answer box, busy state."""
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QTextBrowser,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from . import styles
+from .widgets import BusyTicker
 
 
 class InterviewView(QWidget):
@@ -24,7 +29,11 @@ class InterviewView(QWidget):
         super().__init__(parent)
         self._busy = False
         self._pulse_on = True
+        self._ticker = BusyTicker(lambda text: self.busy_label.setText(text), self)
         self._build()
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._submit)
+        QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self._submit)
+        QShortcut(QKeySequence("Esc"), self, activated=self._on_escape)
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
@@ -55,6 +64,13 @@ class InterviewView(QWidget):
         panel_layout.addWidget(self.question_label)
         layout.addWidget(question_panel)
 
+        self.debug_panel = QTextBrowser()
+        self.debug_panel.setObjectName("DebugContext")
+        self.debug_panel.setOpenExternalLinks(False)
+        self.debug_panel.setMaximumHeight(150)
+        self.debug_panel.hide()
+        layout.addWidget(self.debug_panel)
+
         busy_row = QHBoxLayout()
         busy_row.setSpacing(8)
         self.busy_dot = QLabel("●")
@@ -79,7 +95,7 @@ class InterviewView(QWidget):
         self.stop_button.hide()
         self.skip_button = QPushButton("Skip")
         self.skip_button.setProperty("class", "ghost")
-        self.submit_button = QPushButton("Submit answer")
+        self.submit_button = QPushButton("Submit answer  (Ctrl+Enter)")
         self.submit_button.setProperty("class", "primary")
         self.submit_button.setMinimumHeight(40)
         self.submit_button.setEnabled(False)
@@ -110,6 +126,7 @@ class InterviewView(QWidget):
     def reset(self) -> None:
         self.question_label.clear()
         self.answer_edit.clear()
+        self.clear_retrieved_chunks()
         self.set_busy(False)
 
     def set_question(self, text: str) -> None:
@@ -128,7 +145,11 @@ class InterviewView(QWidget):
         self._busy = busy
         if clear_question:
             self.question_label.clear()
-        self.busy_label.setText(message)
+        if busy and message:
+            self._ticker.set_message(message)
+        else:
+            self._ticker.stop()
+            self.busy_label.setText(message)
         self.busy_label.setVisible(busy and bool(message))
         self.busy_dot.setVisible(busy)
         if busy:
@@ -144,6 +165,52 @@ class InterviewView(QWidget):
         if not busy:
             self.answer_edit.setFocus()
 
+    def set_retrieved_chunks(
+        self,
+        chunks: list[dict],
+        error: str | None = None,
+        *,
+        visible: bool = True,
+    ) -> None:
+        """Debug panel: show which resume/JD chunks grounded this question."""
+        if not visible or (not chunks and not error):
+            self.clear_retrieved_chunks()
+            return
+        parts: list[str] = [
+            f"<p style='color:{styles.ACCENT}; font-weight:600;'>Retrieved context "
+            "(debug)</p>"
+        ]
+        for chunk in chunks:
+            source = "Resume" if chunk.get("source") == "resume" else "Job description"
+            index = int(chunk.get("chunk_index", 0)) + 1
+            score = float(chunk.get("score", 0.0))
+            excerpt = str(chunk.get("excerpt") or chunk.get("text") or "")
+            if len(excerpt) > 600:
+                excerpt = excerpt[:597].rstrip() + "..."
+            parts.append(
+                "<p><b>[{source} &middot; chunk {index}]</b> "
+                "<span style='color:{muted};'>similarity {score:.2f}</span><br>"
+                "{excerpt}</p>".format(
+                    source=html.escape(source),
+                    index=index,
+                    muted=styles.MUTED,
+                    score=score,
+                    excerpt=html.escape(excerpt).replace("\n", "<br>"),
+                )
+            )
+        if error:
+            parts.append(
+                "<p style='color:{color};'>Retrieval problem: {message}</p>".format(
+                    color=styles.WARNING, message=html.escape(error)
+                )
+            )
+        self.debug_panel.setHtml("".join(parts))
+        self.debug_panel.show()
+
+    def clear_retrieved_chunks(self) -> None:
+        self.debug_panel.clear()
+        self.debug_panel.hide()
+
     def _pulse(self) -> None:
         self._pulse_on = not self._pulse_on
         color = styles.ACCENT if self._pulse_on else styles.BORDER
@@ -153,6 +220,9 @@ class InterviewView(QWidget):
         self.submit_button.setEnabled(not self._busy and bool(self.answer()))
 
     def _submit(self) -> None:
-        text = self.answer()
-        if text:
-            self.submit_requested.emit(text)
+        if not self._busy and self.submit_button.isEnabled():
+            self.submit_requested.emit(self.answer())
+
+    def _on_escape(self) -> None:
+        if self._busy and self.stop_button.isVisible():
+            self.stop_requested.emit()

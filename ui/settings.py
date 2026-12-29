@@ -12,6 +12,7 @@ DEFAULTS: dict = {
     "n_ctx": config.N_CTX,
     "temperature": config.TEMPERATURE,
     "n_threads": config.N_THREADS,
+    "debug_retrieval": config.DEBUG_RETRIEVAL,
 }
 
 
@@ -45,7 +46,20 @@ def _sanitize(data: dict) -> dict:
             data.get("temperature"), 0.0, 1.5, float(DEFAULTS["temperature"])
         ),
         "n_threads": _clamp_int(data.get("n_threads"), 1, 32, int(DEFAULTS["n_threads"])),
+        "debug_retrieval": _to_bool(
+            data.get("debug_retrieval"), bool(DEFAULTS["debug_retrieval"])
+        ),
     }
+
+
+def _to_bool(value, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return fallback
 
 
 def _clamp_int(value, low: int, high: int, fallback: int) -> int:

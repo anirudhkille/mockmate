@@ -35,3 +35,20 @@ QUESTIONS_PER_SESSION = 5
 FOLLOW_UP_MIN_WORDS = 35  # shorter answers get one follow-up question
 DIFFICULTIES = ("easy", "medium", "hard")
 DEFAULT_ROLE = "Software Engineer"
+
+# --- Profiles, resume/JD retrieval (RAG) --------------------------------
+# Embeddings run locally through ONNX (fastembed); no PyTorch.
+EMBED_MODEL = os.getenv("MOCKMATE_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
+EMBED_CACHE_DIR = Path(
+    os.getenv("MOCKMATE_EMBED_CACHE", str(MODELS_DIR / "fastembed"))
+)
+CHUNK_WORDS = 300          # target words per chunk
+CHUNK_OVERLAP_WORDS = 50   # words repeated at the start of the next chunk
+RETRIEVE_K = 3             # top chunks pulled in before each question
+RETRIEVE_MIN_BUDGET_TOKENS = 160  # below this, retrieved context is dropped
+CONTEXT_TOKEN_BUDGET = 800   # max tokens of retrieved context in one prompt (prefill is the CPU bottleneck)
+PROMPT_TOKEN_BUDGET = N_CTX - 512  # leaves room for the question reply
+MAX_UPLOAD_MB = 15         # reject resume/JD files larger than this
+MAX_EXTRACTED_CHARS = 200_000  # cap on text kept from one document
+RESUME_MAX_CHARS = 7000    # resume text sent to the LLM for JSON extraction
+DEBUG_RETRIEVAL = False    # show which chunks were retrieved for each question

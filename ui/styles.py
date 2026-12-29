@@ -7,7 +7,7 @@ functional work.
 """
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFont, QPalette
 
 BACKGROUND = "#0F1411"
 SURFACE = "#161D18"
@@ -48,13 +48,15 @@ def apply_palette(app) -> None:
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(MUTED))
     app.setPalette(palette)
+    font = QFont(app.font())
+    font.setFamilies(["Segoe UI", "Helvetica Neue", "Arial", "sans-serif"])
+    app.setFont(font)
 
 
 DARK_QSS = """
 QWidget {
     background-color: #0F1411;
     color: #ECE8DC;
-    font-family: "Segoe UI";
     font-size: 14px;
 }
 QMainWindow, QDialog { background-color: #0F1411; }

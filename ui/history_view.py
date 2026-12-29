@@ -29,6 +29,7 @@ class HistoryView(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._details_cache: dict[int, str] = {}
         self._build()
 
     def _build(self) -> None:
@@ -49,8 +50,8 @@ class HistoryView(QWidget):
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Date", "Role", "Level", "Avg"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Date", "Role", "Profile", "Level", "Avg"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -61,7 +62,7 @@ class HistoryView(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         header_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for column in (0, 2, 3):
+        for column in (0, 2, 3, 4):
             header_view.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._show_details)
 
@@ -76,6 +77,7 @@ class HistoryView(QWidget):
         layout.addWidget(splitter, 1)
 
     def reload(self) -> None:
+        self._details_cache.clear()
         sessions = memory.get_recent_sessions(50)
         self.table.blockSignals(True)
         self.table.setRowCount(len(sessions))
@@ -85,13 +87,14 @@ class HistoryView(QWidget):
             values = (
                 date,
                 str(session["role"]),
+                str(session["profile_name"] or "-"),
                 str(session["difficulty"]).title(),
                 average,
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, int(session["id"]))
-                if column == 3 and session["avg_score"] is not None:
+                if column == 4 and session["avg_score"] is not None:
                     item.setForeground(
                         QBrush(
                             QColor(
@@ -118,8 +121,11 @@ class HistoryView(QWidget):
         session_id = item.data(Qt.ItemDataRole.UserRole)
         if session_id is None:
             return
-        rows = memory.get_session_details(int(session_id))
-        self.details.setHtml(_details_html(rows))
+        key = int(session_id)
+        if key not in self._details_cache:
+            rows = memory.get_session_details(key)
+            self._details_cache[key] = _details_html(rows)
+        self.details.setHtml(self._details_cache[key])
 
 
 def _details_html(rows) -> str:
@@ -162,11 +168,41 @@ def _details_html(rows) -> str:
             )
         )
         parts.append(
-            "<p><b>Model answer:</b> {}</p><hr>".format(
-                html.escape(str(row["model_answer"] or ""))
+            "<p><b>Model answer:</b> {}</p>{}<hr>".format(
+                html.escape(str(row["model_answer"] or "")),
+                _retrieved_html(row["retrieved_chunks"]),
             )
         )
     return "".join(parts) or "<p>Nothing graded for this session.</p>"
+
+
+def _retrieved_html(raw) -> str:
+    if not raw:
+        return ""
+    try:
+        chunks = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(chunks, list) or not chunks:
+        return ""
+    items: list[str] = []
+    for chunk in chunks[:5]:
+        if not isinstance(chunk, dict):
+            continue
+        source = "Resume" if chunk.get("source") == "resume" else "Job description"
+        excerpt = str(chunk.get("excerpt") or chunk.get("text") or "")
+        if len(excerpt) > 240:
+            excerpt = excerpt[:237].rstrip() + "..."
+        items.append(
+            "<li><i>{source}</i>: {excerpt}</li>".format(
+                source=html.escape(source), excerpt=html.escape(excerpt)
+            )
+        )
+    if not items:
+        return ""
+    return (
+        "<p><b>Retrieved context (debug):</b></p><ul>{}</ul>".format("".join(items))
+    )
 
 
 def _load_list(raw) -> list[str]:

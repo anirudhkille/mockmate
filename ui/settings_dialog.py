@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -83,6 +84,16 @@ class SettingsDialog(QDialog):
         )
         form.addRow("CPU threads", self.threads_spin)
 
+        self.debug_check = QCheckBox(
+            "Show which resume/JD chunks were retrieved for each question"
+        )
+        self.debug_check.setChecked(bool(settings.get("debug_retrieval", False)))
+        self.debug_check.setToolTip(
+            "Debug option: displays the retrieved resume and job-description excerpts "
+            "under each interview question."
+        )
+        form.addRow("Debug", self.debug_check)
+
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(
@@ -101,6 +112,7 @@ class SettingsDialog(QDialog):
             "n_ctx": self.ctx_spin.value(),
             "temperature": round(self.temp_spin.value(), 2),
             "n_threads": self.threads_spin.value(),
+            "debug_retrieval": self.debug_check.isChecked(),
         }
 
     def _browse(self) -> None:

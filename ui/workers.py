@@ -7,10 +7,15 @@ between tokens via a threading.Event.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
+import documents
+import memory
+import rag
+import resume_parser
 from interviewer import Interviewer, clean_question
 from llm import LLM, LLMError
 from scorer import Scorer, ScoringError
@@ -49,6 +54,7 @@ class QuestionStreamer(QObject):
 
     chunk = Signal(str)
     question_ready = Signal(str)
+    retrieved = Signal(list)  # chunks used to ground this question (debug/DB)
     cancelled = Signal()
     failed = Signal(str)
     finished = Signal()
@@ -79,6 +85,7 @@ class QuestionStreamer(QObject):
                 system, prompt = self.interviewer.follow_up_prompt(*self.previous)
             else:
                 system, prompt = self.interviewer.next_question_prompt()
+            self.retrieved.emit(list(self.interviewer.last_retrieved))
 
             parts: list[str] = []
             for piece in self.llm.stream(
@@ -149,6 +156,106 @@ class AnswerScorer(QObject):
 
     def cancel(self) -> None:
         self._stop.set()
+
+
+class ProfileIngestor(QObject):
+    """Extract, clean, chunk, embed and store one resume or job description."""
+
+    progress = Signal(str)
+    processed = Signal(dict)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(
+        self,
+        profile_id: int,
+        source: str,
+        *,
+        path: str | Path | None = None,
+        text: str | None = None,
+    ) -> None:
+        super().__init__()
+        self.profile_id = profile_id
+        self.source = source  # "resume" | "jd"
+        self.path = str(path) if path is not None else None
+        self.text = text
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            if self.source not in ("resume", "jd"):
+                raise ValueError("source must be 'resume' or 'jd'")
+            label = "resume" if self.source == "resume" else "job description"
+            if self.text is not None:
+                self.progress.emit(f"Cleaning pasted {label}...")
+                raw = documents.validate_pasted_text(
+                    self.text,
+                    label="Job description" if self.source == "jd" else "Resume text",
+                )
+            else:
+                self.progress.emit(f"Extracting {label} text locally...")
+                raw = documents.extract_from_path(self.path or "")
+            self.progress.emit("Cleaning text...")
+            cleaned = documents.clean_text(raw)
+            if not cleaned:
+                raise documents.DocumentError(
+                    f"No readable text was found in the {label}."
+                )
+            chunks = documents.chunk_text(cleaned)
+            if not chunks:
+                raise documents.DocumentError(
+                    f"No readable text was found in the {label}."
+                )
+            self.progress.emit(f"Embedding {len(chunks)} chunk(s) locally...")
+            vectors = rag.embed_texts(chunks)
+            rows = [
+                (index, chunk, rag.serialize_vector(vectors[index]))
+                for index, chunk in enumerate(chunks)
+            ]
+            memory.replace_chunks(self.profile_id, self.source, rows)
+            if self.source == "resume":
+                memory.set_resume_text(self.profile_id, cleaned)
+            self.processed.emit(
+                {
+                    "profile_id": self.profile_id,
+                    "source": self.source,
+                    "chunks": len(rows),
+                    "chars": len(cleaned),
+                    "counts": memory.chunk_counts(self.profile_id),
+                }
+            )
+        except (documents.DocumentError, rag.RagError) as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:
+            self.failed.emit(f"Could not process the document: {exc}")
+        finally:
+            self.finished.emit()
+
+
+class ResumeStructurer(QObject):
+    """Ask the loaded LLM to extract skills/projects/companies/years as JSON."""
+
+    extracted = Signal(dict)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, llm, resume_text: str) -> None:
+        super().__init__()
+        self.llm = llm
+        self.resume_text = resume_text
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            facts = resume_parser.extract_resume_facts(self.llm, self.resume_text)
+        except (resume_parser.ResumeParseError, LLMError) as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:
+            self.failed.emit(f"Could not extract resume facts: {exc}")
+        else:
+            self.extracted.emit(facts)
+        finally:
+            self.finished.emit()
 
 
 def start_worker(worker: QObject) -> QThread:

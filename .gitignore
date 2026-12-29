@@ -9,6 +9,7 @@ data/*.db
 data/*.db-*
 data/settings.json
 models/*.gguf
+models/fastembed/
 
 # OS / editor noise
 .DS_Store

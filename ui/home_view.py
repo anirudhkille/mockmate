@@ -36,6 +36,8 @@ class HomeView(QWidget):
     start_requested = Signal(str, str, int)
     history_requested = Signal()
     settings_requested = Signal()
+    profile_requested = Signal()
+    profile_changed = Signal(object)  # int | None
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -57,10 +59,13 @@ class HomeView(QWidget):
         brand.addWidget(subtitle)
         header.addLayout(brand)
         header.addStretch()
+        self.profile_button = QPushButton("Profile")
+        self.profile_button.setProperty("class", "ghost")
         self.history_button = QPushButton("History")
         self.history_button.setProperty("class", "ghost")
         self.settings_button = QPushButton("Settings")
         self.settings_button.setProperty("class", "ghost")
+        header.addWidget(self.profile_button)
         header.addWidget(self.history_button)
         header.addWidget(self.settings_button)
         layout.addLayout(header)
@@ -74,6 +79,7 @@ class HomeView(QWidget):
 
         self.history_button.clicked.connect(self.history_requested.emit)
         self.settings_button.clicked.connect(self.settings_requested.emit)
+        self.profile_button.clicked.connect(self.profile_requested.emit)
         self.start_button.clicked.connect(self._emit_start)
 
     def _build_start_card(self) -> QFrame:
@@ -108,6 +114,14 @@ class HomeView(QWidget):
         self.question_count.setRange(3, 10)
         self.question_count.setValue(config.QUESTIONS_PER_SESSION)
         form.addWidget(self.question_count, 1, 2)
+        form.addWidget(_field_label("Profile"), 2, 0)
+        self.profile_combo = ComboBox()
+        self.profile_combo.addItem("No profile (general)", None)
+        self.profile_combo.setToolTip(
+            "Profile whose resume and job description ground the interview questions."
+        )
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+        form.addWidget(self.profile_combo, 3, 0, 1, 2)
         form.setColumnStretch(0, 3)
         form.setColumnStretch(1, 2)
         form.setColumnStretch(2, 1)
@@ -162,8 +176,10 @@ class HomeView(QWidget):
         title.setObjectName("SectionTitle")
         layout.addWidget(title)
 
-        self.sessions_table = QTableWidget(0, 4)
-        self.sessions_table.setHorizontalHeaderLabels(["Role", "Level", "Avg", "Date"])
+        self.sessions_table = QTableWidget(0, 5)
+        self.sessions_table.setHorizontalHeaderLabels(
+            ["Role", "Profile", "Level", "Avg", "Date"]
+        )
         self.sessions_table.verticalHeader().setVisible(False)
         self.sessions_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.sessions_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -174,7 +190,7 @@ class HomeView(QWidget):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2, 3):
+        for column in (1, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.sessions_table, 1)
 
@@ -212,15 +228,30 @@ class HomeView(QWidget):
             average = f"{session['avg_score']:.1f}" if session["avg_score"] is not None else "-"
             values = (
                 str(session["role"]),
+                str(session["profile_name"] or "-"),
                 str(session["difficulty"]).title(),
                 average,
                 str(session["started_at"])[:10],
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                if column == 2:
+                if column in (2, 3):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.sessions_table.setItem(row, column, item)
+
+    def set_profiles(self, profiles, current_id: int | None) -> None:
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        self.profile_combo.addItem("No profile (general)", None)
+        for profile in profiles:
+            self.profile_combo.addItem(str(profile["name"]), int(profile["id"]))
+        index = self.profile_combo.findData(current_id)
+        self.profile_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+
+    def _on_profile_changed(self, index: int) -> None:
+        if index >= 0:
+            self.profile_changed.emit(self.profile_combo.itemData(index))
 
     def _emit_start(self) -> None:
         role = self.role_combo.currentText().strip() or config.DEFAULT_ROLE
